@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تتبع طلبك</title>
+<style>
+body{font-family:sans-serif;margin:0;padding:20px;background:#fafafa;text-align:center;color:#222}
+.card{max-width:420px;margin:0 auto;background:#fff;border-radius:16px;padding:24px;box-shadow:0 2px 12px rgba(0,0,0,.12)}
+.no{font-size:64px;font-weight:bold;margin:8px 0}
+.st{font-size:22px;font-weight:bold;margin:12px 0}
+.info{font-size:18px;margin:8px 0}
+.small{font-size:13px;color:#777;margin-top:16px}
+</style>
+</head>
+<body>
+<div class="card">
+  <div>رقم طلبك</div>
+  <div class="no" id="no">-</div>
+  <div class="st" id="st">جاري التحميل...</div>
+  <div class="info" id="i1"></div>
+  <div class="info" id="i2"></div>
+  <div class="small" id="up"></div>
+</div>
+<script>
+var DB = "https://yallagopr-default-rtdb.europe-west1.firebasedatabase.app";
+var id = new URLSearchParams(location.search).get("o");
+function setT(k, t) { document.getElementById(k).textContent = t; }
+async function load() {
+  if (!id) { setT("st", "رابط غير صحيح"); return; }
+  try {
+    var r = await fetch(DB + "/orders/" + encodeURIComponent(id) + ".json");
+    if (!r.ok) { setT("st", "الطلب غير موجود"); return; }
+    var o = await r.json();
+    if (!o) { setT("st", "الطلب غير موجود"); return; }
+    setT("no", o.ticketNo || "-");
+    var s = o.status, t = "", a = "", b = "";
+    if (s === "new") {
+      t = "بانتظار تأكيد المطعم";
+    } else if (s === "accepted") {
+      t = "طلبك قيد التحضير";
+      if (o.ahead !== undefined && o.ahead !== null) a = "عدد الطلبات قبلك: " + o.ahead;
+      if (o.prepMinutes && o.acceptedAt) {
+        var left = Math.ceil(o.prepMinutes - (Date.now() - o.acceptedAt) / 60000);
+        b = left > 0 ? "الوقت المتبقي تقريباً: " + left + " دقيقة" : "طلبك على وشك أن يجهز";
+      }
+    } else if (s === "ready") {
+      t = "طلبك جاهز، تفضل بالاستلام";
+    } else if (s === "ontheway") {
+      t = "طلبك في الطريق";
+    } else if (s === "delivered") {
+      t = "تم تسليم الطلب، بالهناء والشفاء";
+    } else if (s === "rejected") {
+      t = "تم إلغاء الطلب";
+    } else {
+      t = "—";
+    }
+    setT("st", t);
+    setT("i1", a);
+    setT("i2", b);
+    setT("up", "آخر تحديث: " + new Date().toLocaleTimeString("ar"));
+  } catch (e) {
+    setT("st", "تعذر الاتصال، تأكد من الإنترنت");
+  }
+}
+load();
+setInterval(load, 5000);
+</script>
+</body>
+</html>
