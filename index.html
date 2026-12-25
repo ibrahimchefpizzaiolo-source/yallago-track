@@ -13,12 +13,16 @@ body{font-family:sans-serif;margin:0;padding:20px;background:#fafafa;text-align:
 .small{font-size:13px;color:#777;margin-top:16px}
 .btn{margin-top:14px;padding:10px 16px;border:0;border-radius:10px;background:#111;color:#fff;font-size:14px;cursor:pointer}
 .btn:disabled{opacity:.6;cursor:default}
-.toast{position:fixed;top:16px;left:50%;transform:translateX(-50%) translateY(-120%);background:#111;color:#fff;padding:12px 18px;border-radius:12px;font-size:15px;box-shadow:0 6px 20px rgba(0,0,0,.22);transition:transform .3s ease;z-index:999;max-width:90vw}
+.toast{position:fixed;top:16px;left:50%;transform:translateX(-50%) translateY(-140%);background:#111;color:#fff;padding:14px 18px;border-radius:12px;font-size:15px;box-shadow:0 6px 20px rgba(0,0,0,.22);transition:transform .3s ease;z-index:999;max-width:92vw;display:flex;align-items:center;gap:12px}
 .toast.show{transform:translateX(-50%) translateY(0)}
+.toast-x{background:transparent;border:0;color:#fff;font-size:18px;line-height:1;cursor:pointer;padding:0 4px}
 </style>
 </head>
 <body>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite">
+  <span id="toastMsg"></span>
+  <button class="toast-x" id="toastClose" type="button" aria-label="إغلاق">×</button>
+</div>
 
 <div class="card">
   <div>رقم طلبك</div>
@@ -34,6 +38,7 @@ body{font-family:sans-serif;margin:0;padding:20px;background:#fafafa;text-align:
 var DB = "https://yallagopr-default-rtdb.europe-west1.firebasedatabase.app";
 var id = new URLSearchParams(location.search).get("o");
 var SOUND_KEY = "yallago_sound_enabled";
+var TOAST_DURATION_MS = 15000;
 
 var lastStatus = null;
 var soundEnabled = localStorage.getItem(SOUND_KEY) === "1";
@@ -50,13 +55,20 @@ var STATUS_LABELS = {
 
 function setT(k, t) { document.getElementById(k).textContent = t; }
 
-function showToast(msg) {
+function hideToast() {
+  clearTimeout(showToast._t);
+  document.getElementById("toast").classList.remove("show");
+}
+
+function showToast(msg, durationMs) {
   var el = document.getElementById("toast");
-  el.textContent = msg;
+  document.getElementById("toastMsg").textContent = msg;
   el.classList.add("show");
   clearTimeout(showToast._t);
-  showToast._t = setTimeout(function () { el.classList.remove("show"); }, 4500);
+  showToast._t = setTimeout(hideToast, durationMs || TOAST_DURATION_MS);
 }
+
+document.getElementById("toastClose").addEventListener("click", hideToast);
 
 function playChime(status) {
   if (!soundEnabled) return;
@@ -64,21 +76,38 @@ function playChime(status) {
     audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === "suspended") audioCtx.resume();
 
-    var notes = (status === "rejected") ? [520, 340] : [660, 880, 1046];
+    var patterns = {
+      rejected: [
+        { f: 520, t: 0, d: 0.35 },
+        { f: 410, t: 0.38, d: 0.35 },
+        { f: 320, t: 0.76, d: 0.55 }
+      ],
+      ready: [
+        { f: 660, t: 0, d: 0.28 }, { f: 880, t: 0.25, d: 0.28 }, { f: 1046, t: 0.5, d: 0.45 },
+        { f: 660, t: 1.25, d: 0.28 }, { f: 880, t: 1.5, d: 0.28 }, { f: 1046, t: 1.75, d: 0.65 }
+      ],
+      default: [
+        { f: 660, t: 0, d: 0.3 },
+        { f: 880, t: 0.32, d: 0.3 },
+        { f: 1046, t: 0.64, d: 0.55 }
+      ]
+    };
+
+    var notes = patterns[status] || patterns.default;
     var now = audioCtx.currentTime;
 
-    notes.forEach(function (freq, i) {
+    notes.forEach(function (n) {
       var osc = audioCtx.createOscillator();
       var gain = audioCtx.createGain();
       osc.type = "triangle";
-      osc.frequency.setValueAtTime(freq, now + i * 0.14);
-      gain.gain.setValueAtTime(0.001, now + i * 0.14);
-      gain.gain.exponentialRampToValueAtTime(0.12, now + i * 0.14 + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.25);
+      osc.frequency.setValueAtTime(n.f, now + n.t);
+      gain.gain.setValueAtTime(0.001, now + n.t);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + n.t + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + n.t + n.d);
       osc.connect(gain);
       gain.connect(audioCtx.destination);
-      osc.start(now + i * 0.14);
-      osc.stop(now + i * 0.14 + 0.26);
+      osc.start(now + n.t);
+      osc.stop(now + n.t + n.d + 0.03);
     });
   } catch (e) {}
 }
@@ -119,7 +148,7 @@ document.getElementById("notifyBtn").addEventListener("click", async function ()
     } catch (e) {}
   }
   updateNotifyButton();
-  showToast("تم حفظ وتفعيل التنبيهات");
+  showToast("تم حفظ وتفعيل التنبيهات", 6000);
 });
 
 async function load() {
@@ -147,10 +176,12 @@ async function load() {
 
     if (lastStatus !== null && s !== lastStatus) {
       var alertText = "تحديث الطلب #" + ticket + ": " + t;
-      showToast(alertText);
+      showToast(alertText, s === "ready" ? 20000 : TOAST_DURATION_MS);
       playChime(s);
       sendSystemNotification("تحديث حالة الطلب #" + ticket, t);
-      if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+      if (navigator.vibrate) {
+        navigator.vibrate(s === "ready" ? [400, 150, 400, 150, 600] : [300, 150, 300]);
+      }
     }
     lastStatus = s;
 
