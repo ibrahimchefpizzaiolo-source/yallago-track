@@ -33,9 +33,10 @@ body{font-family:sans-serif;margin:0;padding:20px;background:#fafafa;text-align:
 <script>
 var DB = "https://yallagopr-default-rtdb.europe-west1.firebasedatabase.app";
 var id = new URLSearchParams(location.search).get("o");
+var SOUND_KEY = "yallago_sound_enabled";
 
 var lastStatus = null;
-var soundEnabled = false;
+var soundEnabled = localStorage.getItem(SOUND_KEY) === "1";
 var audioCtx = null;
 
 var STATUS_LABELS = {
@@ -57,21 +58,28 @@ function showToast(msg) {
   showToast._t = setTimeout(function () { el.classList.remove("show"); }, 4500);
 }
 
-function playBeep() {
+function playChime(status) {
   if (!soundEnabled) return;
   try {
     audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === "suspended") audioCtx.resume();
-    var osc = audioCtx.createOscillator();
-    var gain = audioCtx.createGain();
-    osc.type = "sine";
-    osc.frequency.value = 880;
-    gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.35);
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    osc.start();
-    osc.stop(audioCtx.currentTime + 0.35);
+
+    var notes = (status === "rejected") ? [520, 340] : [660, 880, 1046];
+    var now = audioCtx.currentTime;
+
+    notes.forEach(function (freq, i) {
+      var osc = audioCtx.createOscillator();
+      var gain = audioCtx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, now + i * 0.14);
+      gain.gain.setValueAtTime(0.001, now + i * 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.12, now + i * 0.14 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.25);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now + i * 0.14);
+      osc.stop(now + i * 0.14 + 0.26);
+    });
   } catch (e) {}
 }
 
@@ -87,29 +95,31 @@ function sendSystemNotification(title, body) {
 function updateNotifyButton() {
   var btn = document.getElementById("notifyBtn");
   if (!("Notification" in window)) {
-    btn.textContent = soundEnabled ? "الصوت مفعّل (إشعارات النظام غير مدعومة)" : "تفعيل صوت التنبيه";
+    btn.textContent = soundEnabled ? "الصوت محفوظ ومفعّل" : "تفعيل صوت التنبيه";
+    btn.disabled = soundEnabled;
     return;
   }
   if (Notification.permission === "granted" && soundEnabled) {
     btn.textContent = "التنبيهات والصوت مفعّلان";
     btn.disabled = true;
   } else if (Notification.permission === "denied") {
-    btn.textContent = "إشعارات المتصفح محظورة (الصوت فقط)";
+    btn.textContent = soundEnabled ? "الصوت محفوظ (الإشعارات محظورة)" : "تفعيل الصوت (الإشعارات محظورة)";
   } else {
-    btn.textContent = "تفعيل إشعارات الحالة والصوت";
+    btn.textContent = soundEnabled ? "إكمال تفعيل إشعارات المتصفح" : "تفعيل إشعارات الحالة والصوت";
   }
 }
 
 document.getElementById("notifyBtn").addEventListener("click", async function () {
   soundEnabled = true;
-  playBeep();
+  localStorage.setItem(SOUND_KEY, "1");
+  playChime("accepted");
   if ("Notification" in window && Notification.permission === "default") {
     try {
       await Notification.requestPermission();
     } catch (e) {}
   }
   updateNotifyButton();
-  showToast("تم تفعيل التنبيهات");
+  showToast("تم حفظ وتفعيل التنبيهات");
 });
 
 async function load() {
@@ -135,11 +145,10 @@ async function load() {
       }
     }
 
-    // إطلاق التنبيه فقط عند تغيّر الحالة بعد التحميل الأول
     if (lastStatus !== null && s !== lastStatus) {
       var alertText = "تحديث الطلب #" + ticket + ": " + t;
       showToast(alertText);
-      playBeep();
+      playChime(s);
       sendSystemNotification("تحديث حالة الطلب #" + ticket, t);
       if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
     }
