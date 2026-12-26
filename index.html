@@ -10,7 +10,7 @@ body{font-family:sans-serif;margin:0;padding:20px;background:#fafafa;text-align:
 .no{font-size:64px;font-weight:bold;margin:8px 0}
 .st{font-size:22px;font-weight:bold;margin:12px 0}
 .info{font-size:18px;margin:8px 0}
-.small{font-size:13px;color:#777;margin-top:16px}
+.small{font-size:13px;color:#777;margin-top:16px;word-break:break-all}
 .btn{margin-top:14px;padding:10px 16px;border:0;border-radius:10px;background:#111;color:#fff;font-size:14px;cursor:pointer}
 .btn:disabled{opacity:.6;cursor:default}
 .toast{position:fixed;top:16px;left:50%;transform:translateX(-50%) translateY(-140%);background:#111;color:#fff;padding:14px 18px;border-radius:12px;font-size:15px;box-shadow:0 6px 20px rgba(0,0,0,.22);transition:transform .3s ease;z-index:999;max-width:92vw;display:flex;align-items:center;gap:12px}
@@ -36,7 +36,8 @@ body{font-family:sans-serif;margin:0;padding:20px;background:#fafafa;text-align:
 
 <script>
 var DB = "https://yallagopr-default-rtdb.europe-west1.firebasedatabase.app";
-var id = new URLSearchParams(location.search).get("o");
+var rawId = new URLSearchParams(location.search).get("o");
+var id = rawId ? decodeURIComponent(rawId).trim() : "";
 var SOUND_KEY = "yallago_sound_enabled";
 var TOAST_DURATION_MS = 15000;
 
@@ -47,9 +48,15 @@ var audioCtx = null;
 var STATUS_LABELS = {
   new: "بانتظار تأكيد المطعم",
   accepted: "طلبك قيد التحضير",
+  confirmed: "طلبك قيد التحضير",
+  preparing: "طلبك قيد التحضير",
   ready: "طلبك جاهز، تفضل بالاستلام",
+  assigned: "تم إسناد الطلب لموصل",
   ontheway: "طلبك في الطريق",
+  out_for_delivery: "طلبك في الطريق",
   delivered: "تم تسليم الطلب، بالهناء والشفاء",
+  completed: "تم تسليم الطلب، بالهناء والشفاء",
+  done: "تم تسليم الطلب، بالهناء والشفاء",
   rejected: "تم إلغاء الطلب"
 };
 
@@ -152,21 +159,39 @@ document.getElementById("notifyBtn").addEventListener("click", async function ()
 });
 
 async function load() {
-  if (!id) { setT("st", "رابط غير صحيح"); return; }
+  if (!id) {
+    setT("no", "-");
+    setT("st", "رابط غير صحيح (المعرّف مفقود)");
+    return;
+  }
   try {
-    var r = await fetch(DB + "/orders/" + encodeURIComponent(id) + ".json", { cache: "no-store" });
-    if (!r.ok) { setT("st", "الطلب غير موجود"); return; }
+    var url = DB + "/orders/" + encodeURIComponent(id) + ".json";
+    var r = await fetch(url, { cache: "no-store" });
+    if (r.status === 401 || r.status === 403) {
+      setT("st", "صلاحية قراءة الطلب غير متاحة (تحقق من قواعد Firebase)");
+      setT("up", "المعرّف: " + id);
+      return;
+    }
+    if (!r.ok) {
+      setT("st", "الطلب غير موجود");
+      setT("up", "المعرّف: " + id + " (HTTP " + r.status + ")");
+      return;
+    }
     var o = await r.json();
-    if (!o) { setT("st", "الطلب غير موجود"); return; }
+    if (!o || typeof o !== "object") {
+      setT("st", "الطلب غير موجود");
+      setT("up", "المعرّف: " + id);
+      return;
+    }
 
-    var ticket = o.ticketNo || "-";
-    setT("no", ticket);
+    var ticket = o.ticketNo || o.ticketSeq || id.slice(-5) || "-";
+    setT("no", String(ticket));
 
-    var s = o.status;
-    var t = STATUS_LABELS[s] || "—";
+    var s = String(o.status || "").toLowerCase().trim();
+    var t = STATUS_LABELS[s] || (s ? s : "—");
     var a = "", b = "";
 
-    if (s === "accepted") {
+    if (s === "accepted" || s === "confirmed" || s === "preparing") {
       if (o.ahead !== undefined && o.ahead !== null) a = "عدد الطلبات قبلك: " + o.ahead;
       if (o.prepMinutes && o.acceptedAt) {
         var left = Math.ceil(o.prepMinutes - (Date.now() - o.acceptedAt) / 60000);
@@ -188,7 +213,7 @@ async function load() {
     setT("st", t);
     setT("i1", a);
     setT("i2", b);
-    setT("up", "آخر تحديث: " + new Date().toLocaleTimeString("ar"));
+    setT("up", "آخر تحديث: " + new Date().toLocaleTimeString("ar") + " • " + id);
   } catch (e) {
     setT("st", "تعذر الاتصال، تأكد من الإنترنت");
   }
